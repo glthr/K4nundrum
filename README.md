@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/lockup-dark.png">
+    <img alt="K4nundrum: a K4 monogram whose 4 ends in a small red square, like a stop, beside the name K4nundrum and the line A toolkit for Kryptos K4" src="assets/logo/lockup.png" width="640">
+  </picture>
+</p>
+
 # K4nundrum
 
 ## About the Project
