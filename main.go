@@ -262,10 +262,16 @@ func main() {
 	flag.Parse()
 
 	if *alphabetStats {
+		workers := 0 // default to runtime.NumCPU() unless --workers was explicitly passed
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "workers" {
+				workers = *workersCount
+			}
+		})
 		report, err := alphabet.RunAudit(alphabet.Config{
 			Draws:      *alphabetDraws,
 			Seed:       *alphabetSeed,
-			Workers:    *workersCount,
+			Workers:    workers,
 			CorpusPath: *alphabetCorpus,
 			IncludeP:   true,
 		})

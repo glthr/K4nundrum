@@ -56,13 +56,21 @@ var SeqStatZeroBase = [NumSeqStats]bool{
 	true, false, true, true,
 }
 
-var bit64 [64]uint64
+var (
+	bit64        [64]uint64
+	lowMask64    [65]uint64
+	interiorMask [65]uint64 // bits 1..C-2 set for grid width C
+)
 
 func init() {
 	var v uint64 = 1
 	for i := 0; i < 64; i++ {
 		bit64[i] = v
+		lowMask64[i+1] = lowMask64[i] | v
 		v <<= 1
+	}
+	for c := 3; c <= 64; c++ {
+		interiorMask[c] = lowMask64[c-1] &^ uint64(1)
 	}
 }
 
@@ -71,14 +79,17 @@ type gridScratch struct {
 	ptsR    [26][maxSeqLen]int
 	ptsC    [26][maxSeqLen]int
 	cnt     [26]int
-	occ     [maxGridDim][maxGridDim]bool
-	convC   [2 * maxGridDim][2 * maxGridDim]int
+	convC   [(2 * maxGridDim) * (2 * maxGridDim)]int
 	convV   [2 * maxGridDim]int
 	convH   [2 * maxGridDim]int
+	dirtyC  [(2 * maxGridDim) * (2 * maxGridDim)]int
+	dirtyV  [2 * maxGridDim]int
+	dirtyH  [2 * maxGridDim]int
 }
 
-// ComputeGridStats evaluates all 13 Category B 2D statistics for every letter 0..25.
-// Undefined entries (count < min_count) are returned as math.NaN().
+// computeGridStats evaluates all 13 Category B 2D statistics for every letter 0..25.
+// Uses bitmasks, hardware bit-reversal/popcount, and dirty-list accumulation for
+// zero-allocation high-throughput evaluation across millions of draws.
 func computeGridStats(g []int, R, C int, sc *gridScratch, out *[26][NumGridStats]float64) {
 	sc.cnt = [26]int{}
 	for l := 0; l < 26; l++ {
@@ -100,9 +111,9 @@ func computeGridStats(g []int, R, C int, sc *gridScratch, out *[26][NumGridStats
 		}
 	}
 
-	R2 := 2*R - 1
 	C2 := 2*C - 1
 	nan := math.NaN()
+	intMask := interiorMask[C]
 
 	for l := 0; l < 26; l++ {
 		for s := 0; s < NumGridStats; s++ {
@@ -116,15 +127,6 @@ func computeGridStats(g []int, R, C int, sc *gridScratch, out *[26][NumGridStats
 		rb := &sc.rowBits[l]
 		pr := &sc.ptsR[l]
 		pc := &sc.ptsC[l]
-
-		for r := 0; r < R; r++ {
-			for c := 0; c < C; c++ {
-				sc.occ[r][c] = false
-			}
-		}
-		for i := 0; i < k; i++ {
-			sc.occ[pr[i]][pc[i]] = true
-		}
 
 		// 0: B_RECT (k>=4), 10: B_RECT3 (k>=6)
 		if k >= 4 {
@@ -154,21 +156,30 @@ func computeGridStats(g []int, R, C int, sc *gridScratch, out *[26][NumGridStats
 			}
 		}
 
-		for sr := 0; sr < R2; sr++ {
-			for sc2 := 0; sc2 < C2; sc2++ {
-				sc.convC[sr][sc2] = 0
-			}
-			sc.convH[sr] = 0
-		}
-		for sc2 := 0; sc2 < C2; sc2++ {
-			sc.convV[sc2] = 0
-		}
-
+		// Pair & diagonal convolution using dirty lists (avoids clearing R2*C2 zeros)
+		nDC, nDV, nDH := 0, 0, 0
 		for i := 0; i < k; i++ {
 			r1, c1 := pr[i], pc[i]
-			sc.convC[2*r1][2*c1]++
-			sc.convV[2*c1]++
-			sc.convH[2*r1]++
+			idxC := (2*r1)*C2 + (2 * c1)
+			if sc.convC[idxC] == 0 {
+				sc.dirtyC[nDC] = idxC
+				nDC++
+			}
+			sc.convC[idxC]++
+
+			idxV := 2 * c1
+			if sc.convV[idxV] == 0 {
+				sc.dirtyV[nDV] = idxV
+				nDV++
+			}
+			sc.convV[idxV]++
+
+			idxH := 2 * r1
+			if sc.convH[idxH] == 0 {
+				sc.dirtyH[nDH] = idxH
+				nDH++
+			}
+			sc.convH[idxH]++
 		}
 
 		ap3, line4 := 0, 0
@@ -177,15 +188,28 @@ func computeGridStats(g []int, R, C int, sc *gridScratch, out *[26][NumGridStats
 			for j := i + 1; j < k; j++ {
 				r2, c2 := pr[j], pc[j]
 				sr, sc2 := r1+r2, c1+c2
-				sc.convC[sr][sc2] += 2
+				idxC := sr*C2 + sc2
+				if sc.convC[idxC] == 0 {
+					sc.dirtyC[nDC] = idxC
+					nDC++
+				}
+				sc.convC[idxC] += 2
 				if r1 == r2 {
+					if sc.convV[sc2] == 0 {
+						sc.dirtyV[nDV] = sc2
+						nDV++
+					}
 					sc.convV[sc2] += 2
 				}
 				if c1 == c2 {
+					if sc.convH[sr] == 0 {
+						sc.dirtyH[nDH] = sr
+						nDH++
+					}
 					sc.convH[sr] += 2
 				}
 				if ((sr | sc2) & 1) == 0 {
-					if sc.occ[sr>>1][sc2>>1] {
+					if (rb[sr>>1] & bit64[sc2>>1]) != 0 {
 						ap3++
 					}
 				}
@@ -195,7 +219,7 @@ func computeGridStats(g []int, R, C int, sc *gridScratch, out *[26][NumGridStats
 					q3r, q3c := q2r+dr, q2c+dc
 					if q2r >= 0 && q2r < R && q2c >= 0 && q2c < C &&
 						q3r >= 0 && q3r < R && q3c >= 0 && q3c < C {
-						if sc.occ[q2r][q2c] && sc.occ[q3r][q3c] {
+						if (rb[q2r]&bit64[q2c]) != 0 && (rb[q3r]&bit64[q3c]) != 0 {
 							line4++
 						}
 					}
@@ -204,28 +228,34 @@ func computeGridStats(g []int, R, C int, sc *gridScratch, out *[26][NumGridStats
 		}
 
 		symc, pg := 0, 0
-		for sr := 0; sr < R2; sr++ {
-			for sc2 := 0; sc2 < C2; sc2++ {
-				v := sc.convC[sr][sc2]
-				if v > symc {
-					symc = v
-				}
-				if k >= 4 && v >= 4 {
-					pairs := v >> 1
-					pg += pairs * (pairs - 1) / 2
-				}
+		for d := 0; d < nDC; d++ {
+			idx := sc.dirtyC[d]
+			v := sc.convC[idx]
+			sc.convC[idx] = 0
+			if v > symc {
+				symc = v
+			}
+			if k >= 4 && v >= 4 {
+				pairs := v >> 1
+				pg += pairs * (pairs - 1) / 2
 			}
 		}
 		symv := 0
-		for sc2 := 0; sc2 < C2; sc2++ {
-			if sc.convV[sc2] > symv {
-				symv = sc.convV[sc2]
+		for d := 0; d < nDV; d++ {
+			idx := sc.dirtyV[d]
+			v := sc.convV[idx]
+			sc.convV[idx] = 0
+			if v > symv {
+				symv = v
 			}
 		}
 		symh := 0
-		for sr := 0; sr < R2; sr++ {
-			if sc.convH[sr] > symh {
-				symh = sc.convH[sr]
+		for d := 0; d < nDH; d++ {
+			idx := sc.dirtyH[d]
+			v := sc.convH[idx]
+			sc.convH[idx] = 0
+			if v > symh {
+				symh = v
 			}
 		}
 
@@ -240,7 +270,7 @@ func computeGridStats(g []int, R, C int, sc *gridScratch, out *[26][NumGridStats
 			out[l][6] = float64(pg)
 		}
 
-		// 7: B_ZIG5 (k>=5)
+		// 7: B_ZIG5, 8: B_WAVE5, 9: B_X5 (k>=5)
 		if k >= 5 {
 			zig5 := 0
 			for r := 0; r < R-1; r++ {
@@ -259,7 +289,6 @@ func computeGridStats(g []int, R, C int, sc *gridScratch, out *[26][NumGridStats
 			}
 			out[l][7] = float64(zig5)
 
-			// 8: B_WAVE5 (k>=5)
 			wave5 := 0
 			for r := 1; r < R-1; r++ {
 				mid, up, dn := rb[r], rb[r-1], rb[r+1]
@@ -277,7 +306,6 @@ func computeGridStats(g []int, R, C int, sc *gridScratch, out *[26][NumGridStats
 			}
 			out[l][8] = float64(wave5)
 
-			// 9: B_X5 (k>=5)
 			x5 := 0
 			for r := 0; r < R-2; r++ {
 				if rb[r] == 0 {
@@ -286,7 +314,7 @@ func computeGridStats(g []int, R, C int, sc *gridScratch, out *[26][NumGridStats
 				for a := 1; r+2*a < R; a++ {
 					topbot := rb[r] & rb[r+2*a]
 					mid := rb[r+a]
-					if topbot == 0 || mid == 0 {
+					if mid == 0 || bits.OnesCount64(topbot) < 2 {
 						continue
 					}
 					for b := 1; 2*b < C; b++ {
@@ -300,33 +328,27 @@ func computeGridStats(g []int, R, C int, sc *gridScratch, out *[26][NumGridStats
 			out[l][9] = float64(x5)
 		}
 
-		// 11: B_CROSS5 (k>=5), 12: B_DIAMOND4 (k>=4)
-		if k >= 4 {
+		// 11: B_CROSS5 (k>=5), 12: B_DIAMOND4 (k>=4) via hardware Reverse64 + OnesCount64
+		if k >= 4 && R >= 3 && C >= 3 {
 			diam4, cross5 := 0, 0
 			for r := 1; r < R-1; r++ {
 				mid := rb[r]
-				if mid == 0 {
+				if bits.OnesCount64(mid) < 2 {
 					continue
 				}
+				revMid := bits.Reverse64(mid)
 				maxA := r
 				if R-1-r < maxA {
 					maxA = R - 1 - r
 				}
 				for a := 1; a <= maxA; a++ {
-					vert := rb[r-a] & rb[r+a]
+					vert := rb[r-a] & rb[r+a] & intMask
 					for vert != 0 {
 						c := bits.TrailingZeros64(vert)
 						vert &= vert - 1
-						maxB := c
-						if C-1-c < maxB {
-							maxB = C - 1 - c
-						}
-						pairsB := 0
-						for b := 1; b <= maxB; b++ {
-							if (mid&bit64[c-b]) != 0 && (mid&bit64[c+b]) != 0 {
-								pairsB++
-							}
-						}
+						// Bit (b-1) of (mid >> (c+1)) is bit (c+b) of mid;
+						// bit (b-1) of (revMid >> (64-c)) is bit (c-b) of mid (since 1 <= c <= C-2).
+						pairsB := bits.OnesCount64((mid >> (c + 1)) & (revMid >> (64 - c)))
 						diam4 += pairsB
 						if k >= 5 && (mid&bit64[c]) != 0 {
 							cross5 += pairsB
@@ -338,6 +360,11 @@ func computeGridStats(g []int, R, C int, sc *gridScratch, out *[26][NumGridStats
 			if k >= 5 {
 				out[l][11] = float64(cross5)
 			}
+		} else if k >= 4 {
+			out[l][12] = 0
+			if k >= 5 {
+				out[l][11] = 0
+			}
 		}
 	}
 }
@@ -346,14 +373,15 @@ type seqScratch struct {
 	pos      [26][maxSeqLen]int
 	cnt      [26]int
 	sym1Tab  [2 * maxSeqLen]int
+	dirty1   [2 * maxSeqLen]int
 	wRows    [maxSeqLen]uint64
 	pairMask [maxSeqLen]uint64
+	touchedR [maxSeqLen]int
 	cntA     [26]int
 	cntB     [26]int
 }
 
 func sort26Desc(a *[26]int) {
-	// Insertion sort on 26 ints: zero allocations, faster than sort.Ints.
 	for i := 1; i < 26; i++ {
 		v := a[i]
 		j := i - 1
@@ -366,9 +394,9 @@ func sort26Desc(a *[26]int) {
 }
 
 // computeSeqStats evaluates all 13 Category D 1D statistics for every letter 0..25.
+// Uses Reverse64 bitmasks for width-blind SYMW (zero division, O(1) per row) and dirty-list SYM1.
 func computeSeqStats(seq []int, sc *seqScratch, out *[26][NumSeqStats]float64) {
 	n := len(seq)
-	n2 := 2*n - 1
 	halfLo := n / 2
 	halfHi := (n + 1) / 2
 	wMax := n / 2
@@ -440,22 +468,32 @@ func computeSeqStats(seq []int, sc *seqScratch, out *[26][NumSeqStats]float64) {
 		out[l][1] = -float64(p[k-1]-p[0]) / float64(n)
 		out[l][4] = float64(bestRun)
 
-		// 2: D_SYM1, 3: D_PG1
-		for s := 0; s < n2; s++ {
-			sc.sym1Tab[s] = 0
-		}
+		// 2: D_SYM1, 3: D_PG1 using dirty list
+		nD1 := 0
 		for i := 0; i < k; i++ {
-			sc.sym1Tab[2*p[i]]++
+			idx := 2 * p[i]
+			if sc.sym1Tab[idx] == 0 {
+				sc.dirty1[nD1] = idx
+				nD1++
+			}
+			sc.sym1Tab[idx]++
 		}
 		for i := 0; i < k; i++ {
 			pi := p[i]
 			for j := i + 1; j < k; j++ {
-				sc.sym1Tab[pi+p[j]] += 2
+				idx := pi + p[j]
+				if sc.sym1Tab[idx] == 0 {
+					sc.dirty1[nD1] = idx
+					nD1++
+				}
+				sc.sym1Tab[idx] += 2
 			}
 		}
 		sym1, pg1 := 0, 0
-		for s := 0; s < n2; s++ {
-			v := sc.sym1Tab[s]
+		for d := 0; d < nD1; d++ {
+			idx := sc.dirty1[d]
+			v := sc.sym1Tab[idx]
+			sc.sym1Tab[idx] = 0
 			if v > sym1 {
 				sym1 = v
 			}
@@ -469,65 +507,80 @@ func computeSeqStats(seq []int, sc *seqScratch, out *[26][NumSeqStats]float64) {
 			out[l][3] = float64(pg1)
 		}
 
-		// 5: D_SYMW, 6: D_SYMW_ANYROW
+		// 5: D_SYMW, 6: D_SYMW_ANYROW via incremental row/col + Reverse64 bitmask
 		if k >= 4 {
 			symw, symwAny := 0, 0
 			for w := 5; w <= wMax; w++ {
 				H := n / w
-				rAll := (n + w - 1) / w
-				for r := 0; r < rAll; r++ {
-					sc.wRows[r] = 0
-				}
-				for i := 0; i < k; i++ {
-					sc.wRows[p[i]/w] |= bit64[p[i]%w]
-				}
 				halfC := w / 2
-				anyPairRows := 0
-				for r := 0; r < rAll; r++ {
-					rb := sc.wRows[r]
-					var pm uint64
-					if rb != 0 {
-						for c := 0; c < halfC; c++ {
-							if (rb&bit64[c]) != 0 && (rb&bit64[w-1-c]) != 0 {
-								pm |= bit64[c]
+				hMask := lowMask64[halfC]
+				shift := 64 - w
+
+				r, rowStart, rowEnd := 0, 0, w
+				nTR := 0
+				for i := 0; i < k; i++ {
+					pi := p[i]
+					for pi >= rowEnd {
+						r++
+						rowStart = rowEnd
+						rowEnd += w
+					}
+					if sc.wRows[r] == 0 {
+						sc.touchedR[nTR] = r
+						nTR++
+					}
+					sc.wRows[r] |= bit64[pi-rowStart]
+				}
+
+				nPR := 0
+				for ti := 0; ti < nTR; ti++ {
+					rr := sc.touchedR[ti]
+					rb := sc.wRows[rr]
+					sc.wRows[rr] = 0
+					pm := rb & (bits.Reverse64(rb) >> shift) & hMask
+					if pm != 0 {
+						sc.pairMask[rr] = pm
+						sc.touchedR[nPR] = rr
+						nPR++
+					}
+				}
+				if nPR >= 2 {
+					foundAny := false
+					for a := 0; a < nPR && !foundAny; a++ {
+						pmA := sc.pairMask[sc.touchedR[a]]
+						for b := a + 1; b < nPR; b++ {
+							if (pmA & sc.pairMask[sc.touchedR[b]]) != 0 {
+								foundAny = true
+								break
 							}
 						}
 					}
-					sc.pairMask[r] = pm
-					if pm != 0 {
-						anyPairRows++
+					if foundAny {
+						symwAny++
 					}
-				}
-				if anyPairRows < 2 {
-					continue
-				}
-				foundAny := false
-				for r1 := 0; r1 < rAll && !foundAny; r1++ {
-					if sc.pairMask[r1] == 0 {
-						continue
-					}
-					for r2 := r1 + 1; r2 < rAll; r2++ {
-						if (sc.pairMask[r1] & sc.pairMask[r2]) != 0 {
-							foundAny = true
-							break
+					if H >= 3 {
+						foundFull := false
+						halfH := H / 2
+						for a := 0; a < nPR; a++ {
+							r1 := sc.touchedR[a]
+							if r1 >= halfH {
+								break
+							}
+							r2 := H - 1 - r1
+							if r1 < r2 && (sc.pairMask[r1]&sc.pairMask[r2]) != 0 {
+								foundFull = true
+								break
+							}
+						}
+						if foundFull {
+							symw++
 						}
 					}
-				}
-				if foundAny {
-					symwAny++
-				}
-				if H >= 3 {
-					foundFull := false
-					for r1 := 0; r1 < H/2; r1++ {
-						r2 := H - 1 - r1
-						if r1 < r2 && (sc.pairMask[r1]&sc.pairMask[r2]) != 0 {
-							foundFull = true
-							break
-						}
+					for a := 0; a < nPR; a++ {
+						sc.pairMask[sc.touchedR[a]] = 0
 					}
-					if foundFull {
-						symw++
-					}
+				} else if nPR == 1 {
+					sc.pairMask[sc.touchedR[0]] = 0
 				}
 			}
 			out[l][5] = float64(symw)

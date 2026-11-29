@@ -11,11 +11,13 @@ import (
 
 // Config controls the 26-letter audit run.
 type Config struct {
-	Draws      int    // number of synthetic sculptures (Null G) and permutations (Null P)
-	Seed       uint64 // deterministic PRNG seed (0 = cryptographic random seed)
-	Workers    int    // parallel worker goroutines (<= 0 defaults to runtime.NumCPU())
-	CorpusPath string // optional path to plain text corpus or corpus_v2 dir (empty = built-in English bigram model)
-	IncludeP   bool   // also run Null P count-conditioned permutations
+	Draws       int    // number of synthetic sculptures (Null G) and permutations (Null P)
+	Seed        uint64 // deterministic PRNG seed (0 = cryptographic random seed)
+	Workers     int    // parallel worker goroutines (<= 0 defaults to runtime.NumCPU())
+	CorpusPath  string // optional path to plain text corpus or corpus_v2 dir (empty = built-in English bigram model)
+	IncludeP    bool   // also run Null P count-conditioned permutations
+	ForceStream bool   // force the O(1)-memory 3-stage streaming engine even when Draws <= StreamingThreshold
+	Verbose     bool   // emit stage progress updates to stderr in streaming mode
 }
 
 // DefaultConfig returns the standard reproducible configuration.
@@ -88,15 +90,17 @@ type K1AbsenceSummary struct {
 
 // Report holds the complete audit results for printing or JSON export.
 type Report struct {
-	Draws         int                    `json:"draws"`
-	Seed          uint64                 `json:"seed"`
-	Corpus        string                 `json:"corpus"`
-	K1Absence     K1AbsenceSummary       `json:"k1_palimpsest_absence"`
-	NullGUnif     map[string]ModeSummary `json:"null_g_unif"`
-	NullGShuf     map[string]ModeSummary `json:"null_g_shuf"`
-	NullP         map[string]ModeSummary `json:"null_p,omitempty"`
-	NullExamples  []NullStory            `json:"null_sculpture_examples"`
-	Slips         []SlipRecord           `json:"module_e_slips"`
+	Draws        int                    `json:"draws"`
+	RefDraws     int                    `json:"ref_draws_per_stage,omitempty"`
+	Engine       string                 `json:"engine"`
+	Seed         uint64                 `json:"seed"`
+	Corpus       string                 `json:"corpus"`
+	K1Absence    K1AbsenceSummary       `json:"k1_palimpsest_absence"`
+	NullGUnif    map[string]ModeSummary `json:"null_g_unif"`
+	NullGShuf    map[string]ModeSummary `json:"null_g_shuf"`
+	NullP        map[string]ModeSummary `json:"null_p,omitempty"`
+	NullExamples []NullStory            `json:"null_sculpture_examples"`
+	Slips        []SlipRecord           `json:"module_e_slips"`
 }
 
 func computeCatC(
@@ -877,6 +881,29 @@ func RunAudit(cfg Config) (*Report, error) {
 	}
 
 	N := cfg.Draws
+	if N > StreamingThreshold || cfg.ForceStream {
+		verbose := cfg.Verbose || N > StreamingThreshold
+		outG := runStreamEngine(panel, cs, N, cfg.Seed, cfg.Workers, false, verbose)
+		var modesP map[string]ModeSummary
+		if cfg.IncludeP {
+			outP := runStreamEngine(panel, cs, N, cfg.Seed+1, cfg.Workers, true, verbose)
+			modesP = outP.modesPrimary
+		}
+		return &Report{
+			Draws:        N,
+			RefDraws:     outG.refDraws,
+			Engine:       "streaming_3stage",
+			Seed:         cfg.Seed,
+			Corpus:       cs.Label,
+			K1Absence:    outG.k1Abs,
+			NullGUnif:    outG.modesPrimary,
+			NullGShuf:    outG.modesShuf,
+			NullP:        modesP,
+			NullExamples: outG.nullExamples,
+			Slips:        OperationalSlips(panel),
+		}, nil
+	}
+
 	M := N + 1
 	k1pGen, k2pGen, k3pGen := cs.SampleTriples(N, cfg.Seed)
 
@@ -1010,6 +1037,7 @@ func RunAudit(cfg Config) (*Report, error) {
 
 	return &Report{
 		Draws:        N,
+		Engine:       "pooled",
 		Seed:         cfg.Seed,
 		Corpus:       cs.Label,
 		K1Absence:    k1Abs,
@@ -1019,6 +1047,20 @@ func RunAudit(cfg Config) (*Report, error) {
 		NullExamples: nullStories,
 		Slips:        OperationalSlips(panel),
 	}, nil
+}
+
+func fmtP(p float64, draws int) string {
+	if draws >= 100000 {
+		return fmt.Sprintf("%.6f", p)
+	}
+	return fmt.Sprintf("%.4f", p)
+}
+
+func fmtPCal(p float64, draws int) string {
+	if draws >= 100000 {
+		return fmt.Sprintf("%.5f", p)
+	}
+	return fmt.Sprintf("%.3f", p)
 }
 
 func bestLetter(ranks [26]int, target int) int {
@@ -1036,16 +1078,25 @@ func (r *Report) String() string {
 	wI, cI, oI := int('W'-'A'), int('C'-'A'), int('O'-'A')
 
 	fmt.Fprintf(&b, "26-Letter \"Special Treatment\" & Forking-Paths Audit (K1-K4)\n")
-	fmt.Fprintf(&b, "Null draws: %d | Seed: %d | English null: %s\n\n", r.Draws, r.Seed, r.Corpus)
+	if r.Engine == "streaming_3stage" {
+		fmt.Fprintf(&b, "Null draws: %d (3-stage streaming: ref=%d+%d, eval=%d) | Seed: %d | English null: %s\n\n",
+			r.Draws, r.RefDraws, r.RefDraws, r.Draws, r.Seed, r.Corpus)
+	} else {
+		fmt.Fprintf(&b, "Null draws: %d | Seed: %d | English null: %s\n\n", r.Draws, r.Seed, r.Corpus)
+	}
 
-	fmt.Fprintf(&b, "K1c (PALIMPSEST) absence probabilities: O=%.1f%%, C=%.1f%%, W=%.1f%% (mean %.2f letters absent; >=3 in %.1f%%)\n\n",
+	fmt.Fprintf(&b, "K1c (PALIMPSEST) absence probabilities: O=%.2f%%, C=%.2f%%, W=%.2f%% (mean %.3f letters absent; >=3 in %.2f%%)\n\n",
 		100*r.K1Absence.PZeroO, 100*r.K1Absence.PZeroC, 100*r.K1Absence.PZeroW,
 		r.K1Absence.MeanAbsent, 100*r.K1Absence.PAtLeastThree)
 
+	pW := 7
+	if r.Draws >= 100000 {
+		pW = 9
+	}
 	fmt.Fprintf(&b, "Headline Matrix (Primary Null G_unif: English -> PALIMPSEST/ABSCISSA/K3 + Uniform K4)\n")
-	fmt.Fprintf(&b, "%-26s  %5s  %7s  %7s  %7s  %-13s  %-14s  %5s  %5s\n",
-		"Mode", "W rnk", "FISHER", "p_s(W)", "FWER26", "#1 (FWER26)", "W MAXP (FWER)", "C rnk", "O rnk")
-	fmt.Fprintf(&b, "%s\n", strings.Repeat("-", 105))
+	fmt.Fprintf(&b, "%-26s  %5s  %7s  %*s  %*s  %-15s  %-18s  %5s  %5s\n",
+		"Mode", "W rnk", "FISHER", pW, "p_s(W)", pW, "FWER26", "#1 (FWER26)", "W MAXP (FWER)", "C rnk", "O rnk")
+	fmt.Fprintf(&b, "%s\n", strings.Repeat("-", 108+2*(pW-7)))
 
 	headlineKeys := []struct {
 		key   string
@@ -1077,11 +1128,14 @@ func (r *Report) String() string {
 			continue
 		}
 		l1 := bestLetter(m.Fisher.Rank, 1)
-		fmt.Fprintf(&b, "%-26s  #%2d    %7.2f  %7.4f  %7.4f  %c (%.4f)    #%2d %.3f (%.3f)  #%2d    #%2d\n",
+		top1 := fmt.Sprintf("%c (%s)", AZ[l1], fmtP(m.Fisher.FWER26[l1], r.Draws))
+		mpStr := fmt.Sprintf("#%2d %.3f (%s)", m.MaxP.Rank[wI], m.MaxP.Obs[wI], fmtP(m.MaxP.FWER26[wI], r.Draws))
+		fmt.Fprintf(&b, "%-26s  #%2d    %7.2f  %*s  %*s  %-15s  %-18s  #%2d    #%2d\n",
 			item.label,
-			m.Fisher.Rank[wI], m.Fisher.Obs[wI], m.Fisher.PSingle[wI], m.Fisher.FWER26[wI],
-			AZ[l1], m.Fisher.FWER26[l1],
-			m.MaxP.Rank[wI], m.MaxP.Obs[wI], m.MaxP.FWER26[wI],
+			m.Fisher.Rank[wI], m.Fisher.Obs[wI],
+			pW, fmtP(m.Fisher.PSingle[wI], r.Draws),
+			pW, fmtP(m.Fisher.FWER26[wI], r.Draws),
+			top1, mpStr,
 			m.Fisher.Rank[cI], m.Fisher.Rank[oI])
 	}
 
@@ -1101,19 +1155,19 @@ func (r *Report) String() string {
 		mm := src.m["menu_M_both_all4"]
 		ms := src.m["menu_S_both_all4"]
 		l1s := bestLetter(ms.Fisher.Rank, 1)
-		fmt.Fprintf(&b, "  %-20s | Menu M: W=#%2d FWER=%.4f | Menu S: W=#%2d FWER=%.4f (#1=%c %.4f)\n",
+		fmt.Fprintf(&b, "  %-20s | Menu M: W=#%2d FWER=%s | Menu S: W=#%2d FWER=%s (#1=%c %s)\n",
 			src.name,
-			mm.Fisher.Rank[wI], mm.Fisher.FWER26[wI],
-			ms.Fisher.Rank[wI], ms.Fisher.FWER26[wI],
-			AZ[l1s], ms.Fisher.FWER26[l1s])
+			mm.Fisher.Rank[wI], fmtP(mm.Fisher.FWER26[wI], r.Draws),
+			ms.Fisher.Rank[wI], fmtP(ms.Fisher.FWER26[wI], r.Draws),
+			AZ[l1s], fmtP(ms.Fisher.FWER26[l1s], r.Draws))
 	}
 
 	// Top letters + W, Q, C, O in menu_M_both_all4
 	mm := r.NullGUnif["menu_M_both_all4"]
-	fmt.Fprintf(&b, "\nPer-Section Breakdown (Menu M, Null G_unif — raw p -> calibrated p_cal):\n")
-	fmt.Fprintf(&b, "%-4s  %5s  %7s  %7s  %-25s  %-25s  %-25s  %-25s\n",
-		"Ltr", "Rank", "FISHER", "FWER26", "K1", "K2", "K3", "K4")
-	fmt.Fprintf(&b, "%s\n", strings.Repeat("-", 128))
+	fmt.Fprintf(&b, "\nPer-Section Breakdown (Menu M, Null G_unif — winning stat & calibrated p_cal):\n")
+	fmt.Fprintf(&b, "%-4s  %5s  %7s  %*s  %-27s  %-27s  %-27s  %-27s\n",
+		"Ltr", "Rank", "FISHER", pW, "FWER26", "K1", "K2", "K3", "K4")
+	fmt.Fprintf(&b, "%s\n", strings.Repeat("-", 136+(pW-7)))
 	order := make([]int, 26)
 	for i := range order {
 		order[i] = i
@@ -1132,12 +1186,12 @@ func (r *Report) String() string {
 		}
 	}
 	for _, l := range toShow {
-		fmt.Fprintf(&b, " %-2c   #%2d    %7.2f  %7.4f  %-25s  %-25s  %-25s  %-25s\n",
-			AZ[l], mm.Fisher.Rank[l], mm.Fisher.Obs[l], mm.Fisher.FWER26[l],
-			fmt.Sprintf("%s (%.3f)", mm.SectionWinner["K1"][l], mm.SectionPCal["K1"][l]),
-			fmt.Sprintf("%s (%.3f)", mm.SectionWinner["K2"][l], mm.SectionPCal["K2"][l]),
-			fmt.Sprintf("%s (%.3f)", mm.SectionWinner["K3"][l], mm.SectionPCal["K3"][l]),
-			fmt.Sprintf("%s (%.3f)", mm.SectionWinner["K4"][l], mm.SectionPCal["K4"][l]))
+		fmt.Fprintf(&b, " %-2c   #%2d    %7.2f  %*s  %-27s  %-27s  %-27s  %-27s\n",
+			AZ[l], mm.Fisher.Rank[l], mm.Fisher.Obs[l], pW, fmtP(mm.Fisher.FWER26[l], r.Draws),
+			fmt.Sprintf("%s (%s)", mm.SectionWinner["K1"][l], fmtPCal(mm.SectionPCal["K1"][l], r.Draws)),
+			fmt.Sprintf("%s (%s)", mm.SectionWinner["K2"][l], fmtPCal(mm.SectionPCal["K2"][l], r.Draws)),
+			fmt.Sprintf("%s (%s)", mm.SectionWinner["K3"][l], fmtPCal(mm.SectionPCal["K3"][l], r.Draws)),
+			fmt.Sprintf("%s (%s)", mm.SectionWinner["K4"][l], fmtPCal(mm.SectionPCal["K4"][l], r.Draws)))
 	}
 
 	if len(r.NullExamples) > 0 {

@@ -201,33 +201,35 @@ Every letter is evaluated identically across four fixed categories:
 
 Within each section and letter, the minimum raw p-value across the menu is empirically calibrated into a within-section `p_cal` (paying the exact forking-paths tax), then combined across sections via Fisher's statistic and `MAXP` (requiring every section to be unusual), reporting both single-letter `p_s` and the exact 26-letter family-wise error rate (`FWER26`).
 
-By default, `--alphabet-stats` generates `5,000` synthetic Kryptos sculptures (`--draws 5000`, `--seed 20261129`) from a built-in English bigram Markov model passed through the exact `PALIMPSEST`, `ABSCISSA`, and K3 double-rotation ciphers (plus uniform and count-shuffled K4 nulls), alongside `5,000` count-conditioned permutations per layer (`Null P`). You can pass your own plain-text English corpus file or a `corpus_v2` directory with `--corpus <path>`, and emit machine-readable JSON with `--json`:
+By default, `--alphabet-stats` generates `5,000` synthetic Kryptos sculptures (`--draws 5000`, `--seed 20261129`) from a built-in English bigram Markov model passed through the exact `PALIMPSEST`, `ABSCISSA`, and K3 double-rotation ciphers (plus uniform and count-shuffled K4 nulls), alongside `5,000` count-conditioned permutations per layer (`Null P`). For high-resolution runs (`--draws > 10000`, such as `--draws 1000000`), K4nundrum automatically switches to an `O(1)`-memory 3-stage split-sample streaming engine (`100,000` disjoint draws to freeze raw CDFs, `100,000` disjoint draws to calibrate within-section `p_cal`, and `N` completely independent out-of-sample draws for exact exchangeable `p_s` and `FWER26` down to `1 / (N + 1)`). You can pass your own plain-text English corpus file or a `corpus_v2` directory with `--corpus <path>`, and emit machine-readable JSON with `--json`:
 
 ```
-$ go run ./... --alphabet-stats --draws 5000 --seed 20261129 --workers 4
+$ go run ./... --alphabet-stats --draws 5000 --seed 20261129
+$ go run ./... --alphabet-stats --draws 1000000 --seed 20261129 --workers 8
 $ go run ./... --alphabet-stats --corpus /path/to/english.txt --json > audit.json
 ```
 
-Sample summary (`5,000` draws, seed `20261129`, built-in English bigram model):
+Sample summary (`1,000,000` draws, 3-stage streaming `ref=100000+100000, eval=1000000`, seed `20261129`, built-in English bigram model):
 
 ```
-K1c (PALIMPSEST) absence probabilities: O=29.0%, C=11.8%, W=11.8% (mean 2.73 letters absent; >=3 in 54.9%)
+K1c (PALIMPSEST) absence probabilities: O=29.25%, C=12.11%, W=11.94% (mean 2.701 letters absent; >=3 in 53.76%)
 
-Mode                        W rnk   FISHER   p_s(W)   FWER26  #1 (FWER26)    W MAXP (FWER)   C rnk  O rnk
----------------------------------------------------------------------------------------------------------
-fixed_ABCD (Menu M)         # 1      36.41   0.0002   0.0002  W (0.0002)    # 1 0.216 (0.032)  #18    #11
-fixed_ABCD (Menu S)         # 1      25.15   0.0006   0.0164  W (0.0164)    # 1 0.216 (0.032)  #18    #10
-best24_perm (Menu M)        # 1      36.41   0.0002   0.0008  W (0.0008)    # 1 0.216 (0.430)  #17    #13
-best24_perm (Menu S)        # 2      25.15   0.0088   0.1610  Q (0.0832)    # 1 0.216 (0.408)  #17    #10
-menu_M_both (K1-K4)         # 1      29.20   0.0002   0.0010  W (0.0010)    # 4 0.553 (0.892)  #18    #14
-menu_M minus ZIG5 (K1-K4)   # 2      21.20   0.0040   0.0986  Q (0.0376)    # 4 0.553 (0.892)  #18    #14
-menu_S_both (K1-K4)         # 2      16.62   0.0280   0.5111  Q (0.0274)    # 4 0.553 (0.879)  #18    #14
-Leave-K4-Out K1-K3 (M)      # 2      16.32   0.0078   0.1774  Q (0.0562)    # 5 0.553 (0.987)  #14    #20
-Leave-K4-Out K1-K3 (S)      #12       5.85   0.4225   1.0000  Q (0.0534)    # 6 0.553 (0.986)  #14    #18
-K1+K3 only (Menu M)         # 6       5.64   0.2236   0.9992  Q (0.0108)    # 8 0.553 (1.000)  # 9    #18
+Mode                        W rnk   FISHER     p_s(W)     FWER26  #1 (FWER26)      W MAXP (FWER)       C rnk  O rnk
+----------------------------------------------------------------------------------------------------------------
+fixed_ABCD (Menu M)         # 1      42.82   0.000001   0.000004  W (0.000004)     # 1 0.219 (0.032487)  #19    #11
+fixed_ABCD (Menu S)         # 1      24.53   0.000963   0.026235  W (0.026235)     # 1 0.219 (0.032181)  #18    #11
+best24_perm (Menu M)        # 1      42.82   0.000008   0.000100  W (0.000100)     # 1 0.219 (0.444991)  #17    #13
+best24_perm (Menu S)        # 2      24.53   0.011209   0.245528  Q (0.178574)     # 1 0.219 (0.420847)  #17    #10
+menu_M_both (K1-K4)         # 1      35.70   0.000008   0.000206  W (0.000206)     # 4 0.551 (0.883624)  #18    #14
+menu_M minus ZIG5 (K1-K4)   # 1      25.04   0.001282   0.030613  W (0.030613)     # 4 0.551 (0.883299)  #18    #14
+menu_S_both (K1-K4)         # 2      16.02   0.039158   0.638409  Q (0.069823)     # 4 0.551 (0.869933)  #18    #13
+Leave-K4-Out K1-K3 (M)      # 1      18.34   0.004906   0.116884  W (0.116884)     # 6 0.551 (0.986630)  #13    #21
+Leave-K4-Out K1-K3 (S)      #11       6.41   0.369534   0.999990  Q (0.126190)     # 6 0.551 (0.986114)  #14    #18
+K1-K3 minus ZIG5 (M)        #10       7.68   0.254609   0.999480  Q (0.139852)     # 6 0.551 (0.986546)  #13    #20
+K1+K3 only (Menu M)         # 9       4.94   0.286167   0.999845  Q (0.054598)     # 9 0.551 (0.999857)  #10    #18
 ```
 
-In short: `C` (`#18`) and `O` (`#14`) do not support comparable four-section stories, and `W` ranks `#1` when the full menu combines K4 (`D_SEP_EQ`/`D_SYMW`) and K2 (`B_ZIG5`). However, K1 (`p_cal = 0.553`) and K3 (`p_cal = 0.108`) are ordinary after within-section calibration, `W` fails the all-four-sections conjunction (`MAXP` `FWER26 = 0.892`), and removing `B_ZIG5` alone or switching to strictly shape-neutral criteria (`Menu S`) drops `W` behind `Q` into non-significance.
+In short: `C` (`#18`, `FWER26 = 1.000000`) and `O` (`#14`, `FWER26 = 1.000000`) do not support comparable four-section stories, and `W` ranks `#1` cleanly on the full menu (`FWER26 = 0.000206` under `Null G_unif`, `0.000628` under `Null G_shuf`, `0.000498` under `Null P`) when Fisher's sum combines **K4** (`D_SEP_EQ`, `p_cal = 0.00017`, `48.6%` of score) and **K2** (`B_ZIG5`, `p_cal = 0.00123`, `37.5%` of score). However, **K1** (`p_cal = 0.55126`) and **K3** (`p_cal = 0.15338`) are ordinary after within-section calibration, `W` fails the all-four-sections conjunction (`MAXP` `FWER26 = 0.883624`), switching to strictly shape-neutral criteria (`Menu S`) drops `W` behind `Q` (`FWER26 = 0.638409`), and leaving out K4 (`K1–K3`) yields non-significant `FWER26 = 0.116884` on `Menu M` (collapsing to `#10–#11`, `FWER26 > 0.999`, without `B_ZIG5` or on `Menu S`).
 
 ### Analyze Custom Ciphertexts
 
