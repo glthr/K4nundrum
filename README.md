@@ -184,6 +184,53 @@ Alternating groups        0.07%	       671/1031972
 K4-like groups            0.04%	       458/1031972
 ```
 
+### 26-Letter "Special Treatment" & Forking-Paths Audit (K1–K4)
+
+To test the claim that `W` receives special treatment across all four passages of *Kryptos* — missing from K1, a 2D shape in K2, an end position in K3, and spacing in K4 — without picking `W` first or switching criteria post hoc, K4nundrum includes a symmetric, letter-blind audit across all 26 letters (`A–Z`) and all four passages (`K1–K4`):
+
+```
+$ go run ./... --alphabet-stats
+```
+
+Every letter is evaluated identically across four fixed categories:
+
+* **Category A (Count / Absence):** unusually low or high count (including absence).
+* **Category B (2D Geometry & Shapes):** axis-parallel rectangles (`B_RECT`), collinear triples/fours (`B_AP3`, `B_LINE4`), half-turn and mirror symmetries (`B_SYMC`, `B_SYMV`, `B_SYMH`), parallelograms (`B_PG`) on the strictly shape-neutral menu (`Menu S`), plus named visual motifs (`B_ZIG5`, `B_WAVE5`, `B_X5`, `B_RECT3`, `B_CROSS5`, `B_DIAMOND4`) on the full menu (`Menu M`), evaluated on engraved rows (`K1–K4`) and K3's mechanical rotation grids (`w = 8, 14, 24, 31, 42`).
+* **Category C (Boundary / Landmark Positions):** section endpoints, exact center and median-at-center, `?`-adjacent cells, row margins, and (on `Menu M`) K4 official-crib avoidance and abutment.
+* **Category D (1D Spacing, Symmetry & Partitioning):** gap regularity, tightest span, 1D mirror symmetry, width-blind doubly symmetric rectangles (`D_SYMW` across all widths `5..48` without hardcoding `19`), half-splits, and alternating-group balance (`Menu S`), plus exact equal-shape alternating splits (`D_SEP_EQ`), near-shape distance (`D_SEP_L1`), and opening/interior mirror gap frames (`D_F3S`, `D_F3A`) on `Menu M`.
+
+Within each section and letter, the minimum raw p-value across the menu is empirically calibrated into a within-section `p_cal` (paying the exact forking-paths tax), then combined across sections via Fisher's statistic and `MAXP` (requiring every section to be unusual), reporting both single-letter `p_s` and the exact 26-letter family-wise error rate (`FWER26`).
+
+By default, `--alphabet-stats` generates `5,000` synthetic Kryptos sculptures (`--draws 5000`, `--seed 20261129`) from a built-in English bigram Markov model passed through the exact `PALIMPSEST`, `ABSCISSA`, and K3 double-rotation ciphers (plus uniform and count-shuffled K4 nulls), alongside `5,000` count-conditioned permutations per layer (`Null P`). For high-resolution runs (`--draws > 10000`, such as `--draws 1000000`), K4nundrum automatically switches to an `O(1)`-memory 3-stage split-sample streaming engine (`100,000` disjoint draws to freeze raw CDFs, `100,000` disjoint draws to calibrate within-section `p_cal`, and `N` completely independent out-of-sample draws for exact exchangeable `p_s` and `FWER26` down to `1 / (N + 1)`). You can pass your own plain-text English corpus file or a `corpus_v2` directory with `--corpus <path>`, and emit machine-readable JSON with `--json`:
+
+```
+$ go run ./... --alphabet-stats --draws 5000 --seed 20261129
+$ go run ./... --alphabet-stats --draws 1000000 --seed 20261129 --workers 8
+$ go run ./... --alphabet-stats --corpus /path/to/english.txt --json > audit.json
+```
+
+Sample summary (`1,000,000` draws, 3-stage streaming `ref=100000+100000, eval=1000000`, seed `20261129`, built-in English bigram model):
+
+```
+K1c (PALIMPSEST) absence probabilities: O=29.25%, C=12.11%, W=11.94% (mean 2.701 letters absent; >=3 in 53.76%)
+
+Mode                        W rnk   FISHER     p_s(W)     FWER26  #1 (FWER26)      W MAXP (FWER)       C rnk  O rnk
+----------------------------------------------------------------------------------------------------------------
+fixed_ABCD (Menu M)         # 1      42.82   0.000001   0.000004  W (0.000004)     # 1 0.219 (0.032487)  #19    #11
+fixed_ABCD (Menu S)         # 1      24.53   0.000963   0.026235  W (0.026235)     # 1 0.219 (0.032181)  #18    #11
+best24_perm (Menu M)        # 1      42.82   0.000008   0.000100  W (0.000100)     # 1 0.219 (0.444991)  #17    #13
+best24_perm (Menu S)        # 2      24.53   0.011209   0.245528  Q (0.178574)     # 1 0.219 (0.420847)  #17    #10
+menu_M_both (K1-K4)         # 1      35.70   0.000008   0.000206  W (0.000206)     # 4 0.551 (0.883624)  #18    #14
+menu_M minus ZIG5 (K1-K4)   # 1      25.04   0.001282   0.030613  W (0.030613)     # 4 0.551 (0.883299)  #18    #14
+menu_S_both (K1-K4)         # 2      16.02   0.039158   0.638409  Q (0.069823)     # 4 0.551 (0.869933)  #18    #13
+Leave-K4-Out K1-K3 (M)      # 1      18.34   0.004906   0.116884  W (0.116884)     # 6 0.551 (0.986630)  #13    #21
+Leave-K4-Out K1-K3 (S)      #11       6.41   0.369534   0.999990  Q (0.126190)     # 6 0.551 (0.986114)  #14    #18
+K1-K3 minus ZIG5 (M)        #10       7.68   0.254609   0.999480  Q (0.139852)     # 6 0.551 (0.986546)  #13    #20
+K1+K3 only (Menu M)         # 9       4.94   0.286167   0.999845  Q (0.054598)     # 9 0.551 (0.999857)  #10    #18
+```
+
+In short: `C` (`#18`, `FWER26 = 1.000000`) and `O` (`#14`, `FWER26 = 1.000000`) do not support comparable four-section stories, and `W` ranks `#1` cleanly on the full menu (`FWER26 = 0.000206` under `Null G_unif`, `0.000628` under `Null G_shuf`, `0.000498` under `Null P`) when Fisher's sum combines **K4** (`D_SEP_EQ`, `p_cal = 0.00017`, `48.6%` of score) and **K2** (`B_ZIG5`, `p_cal = 0.00123`, `37.5%` of score). However, **K1** (`p_cal = 0.55126`) and **K3** (`p_cal = 0.15338`) are ordinary after within-section calibration, `W` fails the all-four-sections conjunction (`MAXP` `FWER26 = 0.883624`), switching to strictly shape-neutral criteria (`Menu S`) drops `W` behind `Q` (`FWER26 = 0.638409`), and leaving out K4 (`K1–K3`) yields non-significant `FWER26 = 0.116884` on `Menu M` (collapsing to `#10–#11`, `FWER26 > 0.999`, without `B_ZIG5` or on `Menu S`).
+
 ### Analyze Custom Ciphertexts
 
 K4nundrum can also analyze arbitrary ciphertexts, provided that they do not contain non-alphabetic characters:

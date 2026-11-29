@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/glthr/K4nundrum/alphabet"
 	"github.com/glthr/K4nundrum/frequencies"
 	"github.com/glthr/K4nundrum/groups"
 	"github.com/glthr/K4nundrum/helpers"
@@ -232,7 +234,63 @@ func main() {
 		false,
 		"exact statistics on the rectangle and the 2024 pattern",
 	)
+	alphabetStats := flag.Bool(
+		"alphabet-stats",
+		false,
+		"pre-registered 26-letter special-treatment and forking-paths audit across K1-K4",
+	)
+	alphabetDraws := flag.Int(
+		"draws",
+		5000,
+		"number of null sculptures and permutations for --alphabet-stats",
+	)
+	alphabetSeed := flag.Uint64(
+		"seed",
+		20261129,
+		"RNG seed for --alphabet-stats (0 = random seed)",
+	)
+	alphabetCorpus := flag.String(
+		"corpus",
+		"",
+		"optional English text file or corpus_v2 directory for --alphabet-stats (default: built-in English bigram model)",
+	)
+	jsonOut := flag.Bool(
+		"json",
+		false,
+		"output machine-readable JSON for --alphabet-stats",
+	)
 	flag.Parse()
+
+	if *alphabetStats {
+		workers := 0 // default to runtime.NumCPU() unless --workers was explicitly passed
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "workers" {
+				workers = *workersCount
+			}
+		})
+		report, err := alphabet.RunAudit(alphabet.Config{
+			Draws:      *alphabetDraws,
+			Seed:       *alphabetSeed,
+			Workers:    workers,
+			CorpusPath: *alphabetCorpus,
+			IncludeP:   true,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "alphabet-stats error: %v\n", err)
+			os.Exit(1)
+		}
+		if *jsonOut {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(report); err != nil {
+				fmt.Fprintf(os.Stderr, "alphabet-stats json error: %v\n", err)
+				os.Exit(1)
+			}
+			return
+		}
+		fmt.Print(report.String())
+		return
+	}
 
 	analyzedCiphertext := k4
 	if *customCiphertext != "" {
