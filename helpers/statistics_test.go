@@ -203,7 +203,6 @@ func TestRecord(t *testing.T) {
 		segmentsAppropriatelySized uint
 		groupsAlternate            uint
 		k4Like                     uint
-		k4LikeRectangle            uint
 	}
 
 	tests := []test{
@@ -292,7 +291,6 @@ func TestRecord(t *testing.T) {
 			segmentsAppropriatelySized: 1,
 			groupsAlternate:            1,
 			k4Like:                     1,
-			k4LikeRectangle:            1,
 		},
 	}
 
@@ -300,13 +298,6 @@ func TestRecord(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := GetStatisticsRecorder()
 			recorder.Record(tc.cipher, 'W', tc.groups)
-
-			if recorder.k4LikeRectangleCount != tc.k4LikeRectangle {
-				t.Errorf("K4-like + rectangle — expected: %d, got %d",
-					tc.k4LikeRectangle,
-					recorder.k4LikeRectangleCount,
-				)
-			}
 
 			if recorder.appropriatelySizedGroupsCount != tc.segmentsAppropriatelySized {
 				t.Errorf("appropriately sized groups — expected: %d, got %d",
@@ -381,6 +372,8 @@ func TestRecordRectangles(t *testing.T) {
 		tall       uint
 		center     uint
 		inset      uint
+		k4Like     uint // the same letter splits the text into K4-like groups
+		k4Shape    uint // ... and its rectangle has the K4 shape
 	}
 
 	tests := []test{
@@ -395,6 +388,8 @@ func TestRecordRectangles(t *testing.T) {
 			tall:       1,
 			center:     1,
 			inset:      1,
+			k4Like:     1,
+			k4Shape:    1,
 		},
 		{
 			// 4 x 6 grid: neither 5 rows, nor center mark
@@ -410,6 +405,10 @@ func TestRecordRectangles(t *testing.T) {
 			rectangle:  1,
 			tall:       1,
 			center:     1,
+			// X also splits the text into K4-like groups (BCDEF and STUVWYZABC,
+			// HIJKLMNOPQ and EFGHI: two letters twice and eleven once in each),
+			// but this rectangle does not have the K4 shape
+			k4Like: 1,
 		},
 	}
 
@@ -418,12 +417,13 @@ func TestRecordRectangles(t *testing.T) {
 			recorder := GetStatisticsRecorder()
 			recorder.RecordRectangles(tc.ciphertext)
 
-			rectangle, tall, center, inset, _ := recorder.GetRectangleCounts()
+			rectangle, tall, center, inset, k4Like, k4Shape := recorder.GetRectangleCounts()
 			if rectangle != tc.rectangle || tall != tc.tall ||
-				center != tc.center || inset != tc.inset {
-				t.Errorf("expected: %d %d %d %d, got: %d %d %d %d",
-					tc.rectangle, tc.tall, tc.center, tc.inset,
-					rectangle, tall, center, inset,
+				center != tc.center || inset != tc.inset ||
+				k4Like != tc.k4Like || k4Shape != tc.k4Shape {
+				t.Errorf("expected: %d %d %d %d %d %d, got: %d %d %d %d %d %d",
+					tc.rectangle, tc.tall, tc.center, tc.inset, tc.k4Like, tc.k4Shape,
+					rectangle, tall, center, inset, k4Like, k4Shape,
 				)
 			}
 		})
@@ -446,13 +446,13 @@ func TestRecordRectanglesConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 
-	if rectangle, _, _, _, _ := recorder.GetRectangleCounts(); rectangle != 800 {
+	if rectangle, _, _, _, _, _ := recorder.GetRectangleCounts(); rectangle != 800 {
 		t.Errorf("expected 800 rectangles, got %d", rectangle)
 	}
 }
 
 func TestFormatRareStatistics(t *testing.T) {
-	expected := "Symmetric rectangle      \t0.0415%\t     26734/64446024\n"
+	expected := "Symmetric rectangle      \t0.041483%\t     26734/64446024\n"
 	if got := formatRareStatistics("Symmetric rectangle", 26734, 64446024); got != expected {
 		t.Errorf("expected: %q, got: %q", expected, got)
 	}
@@ -485,8 +485,8 @@ func TestSave(t *testing.T) {
 	}
 
 	lines := strings.Split(strings.TrimRight(string(content), "\n"), "\n")
-	if len(lines) != 9 {
-		t.Fatalf("expected 9 lines, got %d:\n%s", len(lines), content)
+	if len(lines) != 10 {
+		t.Fatalf("expected 10 lines, got %d:\n%s", len(lines), content)
 	}
 
 	for i, prefix := range []string{
@@ -499,13 +499,14 @@ func TestSave(t *testing.T) {
 		"Rectangle + center",
 		"Rectangle, inset",
 		"K4-like + rectangle",
+		"K4-like + K4 shape",
 	} {
 		if !strings.HasPrefix(lines[i], prefix) {
 			t.Errorf("line %d — expected prefix %q, got %q", i, prefix, lines[i])
 		}
 	}
 
-	if !strings.Contains(lines[4], "10.0000%") ||
+	if !strings.Contains(lines[4], "10.000000%") ||
 		!strings.Contains(lines[4], "1/10") {
 		t.Errorf("unexpected rectangle line: %q", lines[4])
 	}
@@ -528,5 +529,28 @@ func TestFormatRectangle(t *testing.T) {
 	expected = "rows of 19 (5 rows): W at (2,2) (2,18) (4,2) (4,18)"
 	if got := FormatRectangle(rects[0], 'W', []int{20, 36, 58, 74}); got != expected {
 		t.Errorf("expected: %q, got: %q", expected, got)
+	}
+}
+
+func TestRecordSimulationConcurrent(t *testing.T) {
+	recorder := GetStatisticsRecorder()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 50; j++ {
+				recorder.RecordSimulation(textWithX(24, 1, 4, 19, 22))
+			}
+		}()
+	}
+	wg.Wait()
+
+	if n := recorder.GetSimulationsCount(); n != 400 {
+		t.Errorf("expected 400 simulations, got %d", n)
+	}
+	if rectangle, _, _, _, _, _ := recorder.GetRectangleCounts(); rectangle != 400 {
+		t.Errorf("expected 400 rectangles, got %d", rectangle)
 	}
 }

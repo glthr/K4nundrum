@@ -48,9 +48,13 @@ type StatisticsRecorder struct {
 	// and inset corners (the K4 shape)
 	rectangleInsetCount uint
 
-	// K4-like collections whose separator also
-	// forms a symmetric rectangle
+	// pseudo-K4s in which one letter both splits the text into
+	// K4-like groups and forms a symmetric rectangle
 	k4LikeRectangleCount uint
+
+	// ... and that rectangle has the K4 shape
+	// (a center mark and inset corners)
+	k4LikeShapeCount uint
 }
 
 const filename = "stats.txt"
@@ -183,7 +187,7 @@ func formatStatistics(statsType string, count, totalCount uint) string {
 // formatRareStatistics is formatStatistics with more decimals,
 // for events that are rare
 func formatRareStatistics(statsType string, count, totalCount uint) string {
-	return fmt.Sprintf("%-25s\t%.4f%%\t%10d/%d\n",
+	return fmt.Sprintf("%-25s\t%.6f%%\t%10d/%d\n",
 		statsType,
 		float64(count*100)/float64(totalCount),
 		count,
@@ -271,6 +275,12 @@ func (s *StatisticsRecorder) save() {
 		s.simulationsCount,
 	)
 
+	statistics += formatRareStatistics(
+		"K4-like + K4 shape",
+		s.k4LikeShapeCount,
+		s.simulationsCount,
+	)
+
 	if _, err = file.WriteString(statistics); err != nil {
 		fmt.Printf("error writing file: %s", err.Error())
 	}
@@ -297,8 +307,6 @@ func (s *StatisticsRecorder) Record(
 	groupsAlternate := groupsAlternate(ciphertext, gs)
 
 	k4Like := segmentsAreAppropriatelySized && groupsAlternate
-	k4LikeRectangle := k4Like &&
-		len(rectangle.Find(ciphertext, separator)) > 0
 
 	s.mu.Lock()
 	s.sameDistributionShapesCount++
@@ -317,18 +325,29 @@ func (s *StatisticsRecorder) Record(
 		s.k4LikeGroupsCount++
 	}
 
-	if k4LikeRectangle {
-		s.k4LikeRectangleCount++
-	}
 	s.mu.Unlock()
 
 	s.saveFile <- struct{}{}
 }
 
+// RecordSimulation counts one more pseudo-K4 and records its rectangles
+// (safe to call from several goroutines: the fast rectangle simulation)
+func (s *StatisticsRecorder) RecordSimulation(ciphertext string) {
+	s.mu.Lock()
+	s.simulationsCount++
+	s.mu.Unlock()
+
+	s.RecordRectangles(ciphertext)
+}
+
 // RecordRectangles records the symmetric rectangles of a pseudo-K4
-// (all letters are considered; the pseudo-K4 is counted once per metric)
+// (all letters are considered; the pseudo-K4 is counted once per metric).
+// A letter that forms a rectangle is also checked as a separator: the
+// pseudo-K4 counts as "K4-like + rectangle" when that same letter splits it
+// into K4-like groups, and as "K4-like + K4 shape" when, in addition, one of
+// its rectangles has a center mark and inset corners, as W does in K4.
 func (s *StatisticsRecorder) RecordRectangles(ciphertext string) {
-	var anyRectangle, tall, center, inset bool
+	var anyRectangle, tall, center, inset, k4LikeRectangle, k4LikeShape bool
 
 	// positions of each letter
 	var positions [26][]int
@@ -338,12 +357,24 @@ func (s *StatisticsRecorder) RecordRectangles(ciphertext string) {
 		}
 	}
 
-	for _, ps := range positions {
-		for _, r := range rectangle.FindInPositions(ps, len(ciphertext)) {
+	for letter, ps := range positions {
+		rects := rectangle.FindInPositions(ps, len(ciphertext))
+		if len(rects) == 0 {
+			continue
+		}
+
+		shape := false
+		for _, r := range rects {
 			anyRectangle = true
 			tall = tall || r.Height >= 5
 			center = center || r.CenterMark
-			inset = inset || (r.InsetCorners && r.CenterMark)
+			shape = shape || (r.InsetCorners && r.CenterMark)
+		}
+		inset = inset || shape
+
+		if SplitsIntoK4LikeGroups(ciphertext, rune('A'+letter)) {
+			k4LikeRectangle = true
+			k4LikeShape = k4LikeShape || shape
 		}
 	}
 
@@ -364,6 +395,12 @@ func (s *StatisticsRecorder) RecordRectangles(ciphertext string) {
 	if inset {
 		s.rectangleInsetCount++
 	}
+	if k4LikeRectangle {
+		s.k4LikeRectangleCount++
+	}
+	if k4LikeShape {
+		s.k4LikeShapeCount++
+	}
 }
 
 func (s *StatisticsRecorder) GetSameShapesCount() uint {
@@ -382,9 +419,10 @@ func (s *StatisticsRecorder) GetK4LikeCount() uint {
 
 // GetRectangleCounts returns the number of pseudo-K4s with a symmetric
 // rectangle, with a rectangle of 5+ rows, with a rectangle with a center
-// mark, with a rectangle with a center mark and inset corners, and the
-// number of K4-like collections whose separator forms a rectangle
-func (s *StatisticsRecorder) GetRectangleCounts() (rectangles, tall, center, inset, k4Like uint) {
+// mark, with a rectangle with a center mark and inset corners, with a
+// letter that both splits the text into K4-like groups and forms a
+// rectangle, and with such a letter whose rectangle has the K4 shape
+func (s *StatisticsRecorder) GetRectangleCounts() (rectangles, tall, center, inset, k4Like, k4LikeShape uint) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -392,5 +430,14 @@ func (s *StatisticsRecorder) GetRectangleCounts() (rectangles, tall, center, ins
 		s.rectangleTallCount,
 		s.rectangleCenterCount,
 		s.rectangleInsetCount,
-		s.k4LikeRectangleCount
+		s.k4LikeRectangleCount,
+		s.k4LikeShapeCount
+}
+
+// GetSimulationsCount returns the number of pseudo-K4s generated so far
+func (s *StatisticsRecorder) GetSimulationsCount() uint {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.simulationsCount
 }
