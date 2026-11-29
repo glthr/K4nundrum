@@ -55,10 +55,8 @@ func runAnalysis(
 
 	// the separator should be immediately surrounded by nonseparators
 	// (e.g., a ciphertext containing a doublet separator 'XX' should be excluded)
-	for i := 0; i < len(job.ciphertext)-1; i++ {
-		if job.ciphertext[i] == byte(job.separator) && job.ciphertext[i+1] == byte(job.separator) {
-			return
-		}
+	if strings.Contains(job.ciphertext, string([]rune{job.separator, job.separator})) {
+		return
 	}
 
 	// generate permutations of segments split based on a separator

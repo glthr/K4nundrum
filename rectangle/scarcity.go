@@ -3,6 +3,7 @@ package rectangle
 import (
 	"fmt"
 	"math"
+	"math/big"
 	"runtime"
 	"strings"
 	"sync"
@@ -103,11 +104,7 @@ func outerRectangle(
 }
 
 func binomial5(n int) uint64 {
-	var c uint64 = 1
-	for i := 0; i < separators; i++ {
-		c = c * uint64(n-i) / uint64(i+1)
-	}
-	return c
+	return new(big.Int).Binomial(int64(n), separators).Uint64()
 }
 
 // ComputeScarcity enumerates every placement of 5 separators

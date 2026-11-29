@@ -1,6 +1,9 @@
 package helpers
 
-import "sort"
+import (
+	"sort"
+	"strings"
+)
 
 // SplitsIntoK4LikeGroups reports whether the separator splits the text into
 // K4-like groups, the pattern observed with K4 and W: the segments (the runs
@@ -15,11 +18,8 @@ import "sort"
 // the size and alternation checks of Record), computed directly: alternating
 // groups are fixed by their number, so no permutation is needed.
 func SplitsIntoK4LikeGroups(text string, separator rune) bool {
-	sep := byte(separator)
-	for i := 0; i+1 < len(text); i++ {
-		if text[i] == sep && text[i+1] == sep {
-			return false
-		}
+	if strings.Contains(text, string([]rune{separator, separator})) {
+		return false
 	}
 
 	segments := Split(text, separator)
