@@ -56,3 +56,8 @@ jobs:
     # without any error
     - name: Run Rectangle Statistics
       run: go run ./... --rectangle-stats
+
+    # ensure that the 26-letter special-treatment audit exits
+    # without any error
+    - name: Run Alphabet Special-Treatment Audit
+      run: go run ./... --alphabet-stats --draws 50

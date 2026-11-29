@@ -184,6 +184,51 @@ Alternating groups        0.07%	       671/1031972
 K4-like groups            0.04%	       458/1031972
 ```
 
+### 26-Letter "Special Treatment" & Forking-Paths Audit (K1–K4)
+
+To test the claim that `W` receives special treatment across all four passages of *Kryptos* — missing from K1, a 2D shape in K2, an end position in K3, and spacing in K4 — without picking `W` first or switching criteria post hoc, K4nundrum includes a symmetric, letter-blind audit across all 26 letters (`A–Z`) and all four passages (`K1–K4`):
+
+```
+$ go run ./... --alphabet-stats
+```
+
+Every letter is evaluated identically across four fixed categories:
+
+* **Category A (Count / Absence):** unusually low or high count (including absence).
+* **Category B (2D Geometry & Shapes):** axis-parallel rectangles (`B_RECT`), collinear triples/fours (`B_AP3`, `B_LINE4`), half-turn and mirror symmetries (`B_SYMC`, `B_SYMV`, `B_SYMH`), parallelograms (`B_PG`) on the strictly shape-neutral menu (`Menu S`), plus named visual motifs (`B_ZIG5`, `B_WAVE5`, `B_X5`, `B_RECT3`, `B_CROSS5`, `B_DIAMOND4`) on the full menu (`Menu M`), evaluated on engraved rows (`K1–K4`) and K3's mechanical rotation grids (`w = 8, 14, 24, 31, 42`).
+* **Category C (Boundary / Landmark Positions):** section endpoints, exact center and median-at-center, `?`-adjacent cells, row margins, and (on `Menu M`) K4 official-crib avoidance and abutment.
+* **Category D (1D Spacing, Symmetry & Partitioning):** gap regularity, tightest span, 1D mirror symmetry, width-blind doubly symmetric rectangles (`D_SYMW` across all widths `5..48` without hardcoding `19`), half-splits, and alternating-group balance (`Menu S`), plus exact equal-shape alternating splits (`D_SEP_EQ`), near-shape distance (`D_SEP_L1`), and opening/interior mirror gap frames (`D_F3S`, `D_F3A`) on `Menu M`.
+
+Within each section and letter, the minimum raw p-value across the menu is empirically calibrated into a within-section `p_cal` (paying the exact forking-paths tax), then combined across sections via Fisher's statistic and `MAXP` (requiring every section to be unusual), reporting both single-letter `p_s` and the exact 26-letter family-wise error rate (`FWER26`).
+
+By default, `--alphabet-stats` generates `5,000` synthetic Kryptos sculptures (`--draws 5000`, `--seed 20261129`) from a built-in English bigram Markov model passed through the exact `PALIMPSEST`, `ABSCISSA`, and K3 double-rotation ciphers (plus uniform and count-shuffled K4 nulls), alongside `5,000` count-conditioned permutations per layer (`Null P`). You can pass your own plain-text English corpus file or a `corpus_v2` directory with `--corpus <path>`, and emit machine-readable JSON with `--json`:
+
+```
+$ go run ./... --alphabet-stats --draws 5000 --seed 20261129 --workers 4
+$ go run ./... --alphabet-stats --corpus /path/to/english.txt --json > audit.json
+```
+
+Sample summary (`5,000` draws, seed `20261129`, built-in English bigram model):
+
+```
+K1c (PALIMPSEST) absence probabilities: O=29.0%, C=11.8%, W=11.8% (mean 2.73 letters absent; >=3 in 54.9%)
+
+Mode                        W rnk   FISHER   p_s(W)   FWER26  #1 (FWER26)    W MAXP (FWER)   C rnk  O rnk
+---------------------------------------------------------------------------------------------------------
+fixed_ABCD (Menu M)         # 1      36.41   0.0002   0.0002  W (0.0002)    # 1 0.216 (0.032)  #18    #11
+fixed_ABCD (Menu S)         # 1      25.15   0.0006   0.0164  W (0.0164)    # 1 0.216 (0.032)  #18    #10
+best24_perm (Menu M)        # 1      36.41   0.0002   0.0008  W (0.0008)    # 1 0.216 (0.430)  #17    #13
+best24_perm (Menu S)        # 2      25.15   0.0088   0.1610  Q (0.0832)    # 1 0.216 (0.408)  #17    #10
+menu_M_both (K1-K4)         # 1      29.20   0.0002   0.0010  W (0.0010)    # 4 0.553 (0.892)  #18    #14
+menu_M minus ZIG5 (K1-K4)   # 2      21.20   0.0040   0.0986  Q (0.0376)    # 4 0.553 (0.892)  #18    #14
+menu_S_both (K1-K4)         # 2      16.62   0.0280   0.5111  Q (0.0274)    # 4 0.553 (0.879)  #18    #14
+Leave-K4-Out K1-K3 (M)      # 2      16.32   0.0078   0.1774  Q (0.0562)    # 5 0.553 (0.987)  #14    #20
+Leave-K4-Out K1-K3 (S)      #12       5.85   0.4225   1.0000  Q (0.0534)    # 6 0.553 (0.986)  #14    #18
+K1+K3 only (Menu M)         # 6       5.64   0.2236   0.9992  Q (0.0108)    # 8 0.553 (1.000)  # 9    #18
+```
+
+In short: `C` (`#18`) and `O` (`#14`) do not support comparable four-section stories, and `W` ranks `#1` when the full menu combines K4 (`D_SEP_EQ`/`D_SYMW`) and K2 (`B_ZIG5`). However, K1 (`p_cal = 0.553`) and K3 (`p_cal = 0.108`) are ordinary after within-section calibration, `W` fails the all-four-sections conjunction (`MAXP` `FWER26 = 0.892`), and removing `B_ZIG5` alone or switching to strictly shape-neutral criteria (`Menu S`) drops `W` behind `Q` into non-significance.
+
 ### Analyze Custom Ciphertexts
 
 K4nundrum can also analyze arbitrary ciphertexts, provided that they do not contain non-alphabetic characters:
