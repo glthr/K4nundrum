@@ -4,7 +4,7 @@ We welcome your involvement in developing this project. Please follow these step
 
 ## Report Bugs
 
-We use [GitHub issues](https://github.com/glethuillier/K4nundrum/issues) to track public bugs. Report a bug by opening a new issue.
+We use [GitHub issues](https://github.com/glthr/K4nundrum/issues) to track public bugs. Report a bug by opening a new issue.
 
 ## Open Pull Requests
 

@@ -3,7 +3,7 @@ package frequencies
 import (
 	"testing"
 
-	"github.com/glethuillier/K4nundrum/groups"
+	"github.com/glthr/K4nundrum/groups"
 )
 
 func TestLetterFrequencyAnalysis(t *testing.T) {

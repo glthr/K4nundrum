@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"sort"
 
-	"github.com/glethuillier/K4nundrum/groups"
+	"github.com/glthr/K4nundrum/groups"
 )
 
 func computeLetterFrequency(group *groups.Group) {

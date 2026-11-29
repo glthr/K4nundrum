@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/glethuillier/K4nundrum/groups"
-	"github.com/glethuillier/K4nundrum/rectangle"
+	"github.com/glthr/K4nundrum/groups"
+	"github.com/glthr/K4nundrum/rectangle"
 )
 
 type pair struct {
