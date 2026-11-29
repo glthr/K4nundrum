@@ -261,6 +261,22 @@ func main() {
 
 	fastRectangleSimulation := *rectangleOnly && simulation
 
+	// fast rectangle simulation: every worker generates pseudo-K4s and
+	// records their rectangle metrics (the groups analysis is replaced by
+	// the direct K4-like check of the letters that form a rectangle)
+	for w := 1; fastRectangleSimulation && w <= *workersCount; w++ {
+		go func(ctx context.Context) {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				default:
+					recorder.RecordSimulation(helpers.GenerateRandomString(len(k4)))
+				}
+			}
+		}(ctx)
+	}
+
 	// start workers
 	// (the fast rectangle simulation does not run the groups analysis)
 	for w := 1; !fastRectangleSimulation && w <= *workersCount; w++ {
@@ -285,7 +301,7 @@ func main() {
 	ciphertext := k4
 
 	go func() {
-		for {
+		for !fastRectangleSimulation {
 			if simulation {
 				// if simulation is enabled:
 				// generate a random pseudo-K4
@@ -293,15 +309,6 @@ func main() {
 				simulationsCount++
 				recorder.Update(simulationsCount)
 				recorder.RecordRectangles(ciphertext)
-
-				if fastRectangleSimulation {
-					select {
-					case <-ctx.Done():
-						return
-					default:
-						continue
-					}
-				}
 			} else if *customCiphertext != "" {
 				ciphertext = strings.ToUpper(*customCiphertext)
 			}
@@ -343,18 +350,20 @@ func main() {
 	// make sure that the statistics file is up to date
 	recorder.Save()
 
-	rectangles, tall, center, inset, k4LikeRectangle := recorder.GetRectangleCounts()
+	rectangles, tall, center, inset, k4LikeRectangle, k4LikeShape := recorder.GetRectangleCounts()
 
 	fmt.Println("Analysis Completed.")
 	fmt.Printf("Same shapes:\t%d\n", recorder.GetSameShapesCount())
 	fmt.Printf("K4-like:\t%d\n", recorder.GetK4LikeCount())
-	fmt.Printf("K4-like+rect.:\t%d\n", k4LikeRectangle)
 
 	// per-text metrics are only recorded in simulations
 	if simulation {
+		fmt.Printf("Pseudo-K4s:\t%d\n", recorder.GetSimulationsCount())
 		fmt.Printf("Rectangle:\t%d\n", rectangles)
 		fmt.Printf("Rectangle 5+:\t%d\n", tall)
 		fmt.Printf("Rect. center:\t%d\n", center)
 		fmt.Printf("Rect. inset:\t%d\n", inset)
+		fmt.Printf("K4-like+rect.:\t%d\n", k4LikeRectangle)
+		fmt.Printf("K4-like+shape:\t%d\n", k4LikeShape)
 	}
 }

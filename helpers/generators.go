@@ -2,7 +2,6 @@ package helpers
 
 import (
 	"crypto/rand"
-	"math/big"
 	"strings"
 )
 
@@ -14,25 +13,36 @@ func Split(ciphertext string, separator rune) []string {
 	})
 }
 
-// GenerateRandomString generates pseudo-K4s
+// GenerateRandomString generates pseudo-K4s: size letters drawn uniformly
+// and independently from A to Z, with the cryptographic generator.
+// Random bytes are read in batches; a byte of 234 or more (9 x 26) is
+// rejected, so that every letter keeps the same probability.
 func GenerateRandomString(size int) string {
-	charSet := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	const (
+		charSet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+		limit   = 256 - 256%len(charSet)
+	)
 
-	var sb strings.Builder
-	sb.Grow(size)
+	letters := make([]byte, 0, size)
+	buffer := make([]byte, size+size/4+8)
 
-	for i := 0; i < size; i++ {
-		randomIndex, err := rand.Int(
-			rand.Reader,
-			big.NewInt(int64(len(charSet))),
-		)
-		if err != nil {
+	for len(letters) < size {
+		if _, err := rand.Read(buffer); err != nil {
 			panic(err)
 		}
-		sb.WriteByte(charSet[randomIndex.Int64()])
+
+		for _, b := range buffer {
+			if int(b) >= limit {
+				continue
+			}
+			letters = append(letters, charSet[int(b)%len(charSet)])
+			if len(letters) == size {
+				break
+			}
+		}
 	}
 
-	return sb.String()
+	return string(letters)
 }
 
 func permute(input []string, start int, ch chan []string) {
